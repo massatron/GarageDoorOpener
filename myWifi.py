@@ -1,7 +1,9 @@
-import network
 import binascii
-import time
+import machine
+import network
 import socket
+import time
+import uasyncio as asyncio
 from appSettings import AppSettings
 
 class MyWifi:
@@ -22,9 +24,50 @@ class MyWifi:
             return False
         else:
             return self.wlan.isconnected()
+
+    def reconnect(self, max_attempts=5, troubleshooting=False):
+        """Attempt to reconnect using the stored credentials."""
+        attempt = 0
+        while attempt < max_attempts and not self.is_connected():
+            print(f"Reconnection attempt {attempt + 1} of {max_attempts}")
+            try:
+                self.connect(troubleshooting=troubleshooting)
+            except Exception as exc:  # broad catch to avoid crash loops on device
+                print(f"Reconnect failed: {exc}")
+            attempt += 1
+            if not self.is_connected():
+                if self.wlan is not None:
+                    try:
+                        self.wlan.active(False)
+                    except Exception as exc:
+                        print(f"Warning: failed to reset WLAN after attempt: {exc}")
+                time.sleep(1)
+
+        if not self.is_connected():
+            print("Unable to reconnect after multiple attempts; rebooting device.")
+            machine.reset()
+
+    async def monitor_connection(self, check_interval=60, reconnect_attempts=5, troubleshooting=False):
+        """Background task that ensures WiFi connectivity.
+
+        This runs under ``uasyncio`` which is cooperative multitasking (not
+        threads), so each loop iteration should yield with ``await`` to keep
+        the rest of the event loop responsive.
+        """
+        while True:
+            if not self.is_connected():
+                print("WiFi disconnected; attempting to reconnect...")
+                self.reconnect(max_attempts=reconnect_attempts, troubleshooting=troubleshooting)
+            await asyncio.sleep(check_interval)
         
-    #Connect to wifi 
+    #Connect to wifi
     def connect(self, troubleshooting = False, max_tries = 10):
+        if self.wlan is not None:
+            try:
+                self.wlan.active(False)
+            except Exception as exc:
+                # Best-effort reset of previous interface state before reconnecting
+                print(f"Warning: failed to deactivate existing WLAN: {exc}")
 
         wlan = network.WLAN(network.STA_IF)
         wlan.active(True)
